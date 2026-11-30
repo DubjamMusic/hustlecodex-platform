@@ -205,6 +205,22 @@ WHERE completion.quest_id = quest.id
 ALTER TABLE public.user_quest_completions
   ALTER COLUMN xp_earned SET DEFAULT 0,
   ALTER COLUMN xp_earned SET NOT NULL;
+
+DROP POLICY IF EXISTS "Users can insert quest completions"
+  ON public.user_quest_completions;
+
+CREATE POLICY "Users can insert quest completions"
+  ON public.user_quest_completions FOR INSERT
+  WITH CHECK (
+    auth.uid() = user_id
+    AND EXISTS (
+      SELECT 1
+      FROM public.quests AS quest
+      WHERE quest.id = user_quest_completions.quest_id
+        AND quest.is_active = true
+        AND quest.xp_reward = user_quest_completions.xp_earned
+    )
+  );
 ```
 
 #### Chat History (Optional)

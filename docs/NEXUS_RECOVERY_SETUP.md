@@ -126,93 +126,85 @@ Traditional recovery apps focus on tracking, but Nexus provides **proactive deci
 
 ### Step 2: Database Schema
 
-Create the following tables using Supabase SQL Editor:
+The repository already defines the baseline `profiles`, `quests`, and
+`quest_completions` tables in
+[`supabase/migrations/20260115000000_initial_schema.sql`](../supabase/migrations/20260115000000_initial_schema.sql).
+Do not run a second `CREATE TABLE` script for those tables. For a new project,
+apply the checked-in migration, then the additive upgrade below. For an existing
+project where the initial migration has already run, do not re-run it; back up
+the database, then apply only the additive upgrade.
 
-#### Users Table (extends Supabase auth.users)
-
-```sql
--- User profiles table
-CREATE TABLE public.profiles (
-  id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
-  username TEXT UNIQUE,
-  display_name TEXT,
-  recovery_start_date DATE,
-  current_streak INTEGER DEFAULT 0,
-  longest_streak INTEGER DEFAULT 0,
-  total_xp INTEGER DEFAULT 0,
-  level INTEGER DEFAULT 1,
-  avatar_url TEXT,
-  bio TEXT,
-  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-  updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
-
--- Enable Row Level Security
-ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
-
--- Policies: Users can read their own profile
-CREATE POLICY "Users can view own profile"
-  ON public.profiles FOR SELECT
-  USING (auth.uid() = id);
-
--- Policies: Users can update their own profile
-CREATE POLICY "Users can update own profile"
-  ON public.profiles FOR UPDATE
-  USING (auth.uid() = id);
-```
-
-#### Quests Table
+The upgrade keeps existing rows and adds the columns used by the examples in
+this guide. It also renames `quest_completions` to the name used by the example
+client. If both completion-table names already exist, stop and reconcile them
+from a backup rather than risk silently omitting records. The original schema
+does not store the XP awarded on each completion, so the upgrade initializes
+`xp_earned` from the quest's current `xp_reward`; historical XP amounts cannot
+be reconstructed from that schema.
 
 ```sql
--- Quests table
-CREATE TABLE public.quests (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  title TEXT NOT NULL,
-  description TEXT NOT NULL,
-  category TEXT NOT NULL, -- 'daily', 'weekly', 'milestone', 'coding'
-  xp_reward INTEGER NOT NULL DEFAULT 10,
-  difficulty TEXT, -- 'easy', 'medium', 'hard'
-  prerequisites JSONB, -- Array of quest IDs
-  is_active BOOLEAN DEFAULT true,
-  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-  updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
+-- Add fields used by the setup-guide examples without replacing existing rows.
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS display_name TEXT,
+  ADD COLUMN IF NOT EXISTS recovery_start_date DATE,
+  ADD COLUMN IF NOT EXISTS current_streak INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS longest_streak INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS total_xp INTEGER,
+  ADD COLUMN IF NOT EXISTS level INTEGER NOT NULL DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS avatar_url TEXT,
+  ADD COLUMN IF NOT EXISTS bio TEXT,
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
--- Enable RLS
-ALTER TABLE public.quests ENABLE ROW LEVEL SECURITY;
+UPDATE public.profiles
+SET total_xp = COALESCE(xp, 0)
+WHERE total_xp IS NULL;
 
--- Policies: All authenticated users can read quests
-CREATE POLICY "Authenticated users can view quests"
-  ON public.quests FOR SELECT
-  TO authenticated
-  USING (is_active = true);
-```
+ALTER TABLE public.profiles
+  ALTER COLUMN total_xp SET DEFAULT 0,
+  ALTER COLUMN total_xp SET NOT NULL;
 
-#### User Quest Completions
+ALTER TABLE public.quests
+  ADD COLUMN IF NOT EXISTS category TEXT,
+  ADD COLUMN IF NOT EXISTS difficulty TEXT NOT NULL DEFAULT 'easy',
+  ADD COLUMN IF NOT EXISTS prerequisites JSONB,
+  ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
-```sql
--- Track quest completions
-CREATE TABLE public.user_quest_completions (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-  quest_id UUID NOT NULL REFERENCES public.quests(id) ON DELETE CASCADE,
-  completed_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-  xp_earned INTEGER NOT NULL,
-  notes TEXT,
-  UNIQUE(user_id, quest_id)
-);
+UPDATE public.quests
+SET category = CASE WHEN is_daily THEN 'daily' ELSE 'coding' END
+WHERE category IS NULL;
 
--- Enable RLS
-ALTER TABLE public.user_quest_completions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.quests
+  ALTER COLUMN category SET DEFAULT 'coding',
+  ALTER COLUMN category SET NOT NULL;
 
--- Policies
-CREATE POLICY "Users can view own completions"
-  ON public.user_quest_completions FOR SELECT
-  USING (auth.uid() = user_id);
+DO $$
+BEGIN
+  IF to_regclass('public.user_quest_completions') IS NULL
+     AND to_regclass('public.quest_completions') IS NOT NULL THEN
+    ALTER TABLE public.quest_completions RENAME TO user_quest_completions;
+  ELSIF to_regclass('public.user_quest_completions') IS NOT NULL
+        AND to_regclass('public.quest_completions') IS NOT NULL THEN
+    RAISE EXCEPTION 'Both completion tables exist; back up and reconcile them before upgrading';
+  ELSIF to_regclass('public.user_quest_completions') IS NULL THEN
+    RAISE EXCEPTION 'Neither quest completion table exists; verify the baseline migration before upgrading';
+  END IF;
+END
+$$;
 
-CREATE POLICY "Users can insert own completions"
-  ON public.user_quest_completions FOR INSERT
-  WITH CHECK (auth.uid() = user_id);
+ALTER TABLE public.user_quest_completions
+  ADD COLUMN IF NOT EXISTS xp_earned INTEGER,
+  ADD COLUMN IF NOT EXISTS notes TEXT;
+
+UPDATE public.user_quest_completions AS completion
+SET xp_earned = quest.xp_reward
+FROM public.quests AS quest
+WHERE completion.quest_id = quest.id
+  AND completion.xp_earned IS NULL;
+
+ALTER TABLE public.user_quest_completions
+  ALTER COLUMN xp_earned SET DEFAULT 0,
+  ALTER COLUMN xp_earned SET NOT NULL;
 ```
 
 #### Chat History (Optional)

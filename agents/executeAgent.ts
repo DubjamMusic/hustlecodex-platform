@@ -8,17 +8,21 @@
  * Temperature intentionally low for reproducibility on costing and compliance paths.
  */
 
-export interface ExecuteAgentResponse {
-  agentType: 'execute';
-  recommendation: string;
-  reasoningSummary: string;
-  confidenceScore: number; // 0-1
-  risks: string[];
-  requiredActions: string[];
-  expectedOutcome: string;
-  humanApprovalRequired: true;
-  isEstimate: true;
-}
+import { z } from 'zod';
+
+export const ExecuteAgentResponseSchema = z.object({
+  agentType: z.literal('execute'),
+  recommendation: z.string().min(1),
+  reasoningSummary: z.string().min(1),
+  confidenceScore: z.number().min(0).max(1),
+  risks: z.array(z.string()),
+  requiredActions: z.array(z.string()),
+  expectedOutcome: z.string().min(1),
+  humanApprovalRequired: z.literal(true),
+  isEstimate: z.literal(true),
+});
+
+export type ExecuteAgentResponse = z.infer<typeof ExecuteAgentResponseSchema>;
 
 export interface ProductConceptDraft {
   title: string;
@@ -43,8 +47,9 @@ export interface ComplianceRecordDraft {
 
 /**
  * Call the Execute Agent.
- * Returns structured output. Never proceeds to commercial launch or print-ready export
- * without humanApprovalRequired remaining true until an external approval record exists.
+ * Returns structured output validated by Zod.
+ * humanApprovalRequired and isEstimate are always true.
+ * Unapproved expenditure or print-ready export is never executed.
  */
 export async function callExecuteAgent(
   concept: ProductConceptDraft,
@@ -52,12 +57,11 @@ export async function callExecuteAgent(
   compliance: ComplianceRecordDraft | null,
   _memories: unknown[] = []
 ): Promise<ExecuteAgentResponse> {
-  // Scaffold only. Real model call and validation will be added after human review of contract.
   const isNovelty = concept.classification === 'NOVELTY_MERCHANDISE';
   const complianceOk = compliance?.humanVerified === true && isNovelty;
 
-  return {
-    agentType: 'execute',
+  const raw = {
+    agentType: 'execute' as const,
     recommendation: complianceOk
       ? 'Proceed to human-approved production task list for novelty merchandise.'
       : 'Halt. Classification or compliance verification incomplete. No commercial workflow.',
@@ -76,7 +80,22 @@ export async function callExecuteAgent(
     expectedOutcome: complianceOk
       ? 'Structured production task list ready for human review'
       : 'Workflow remains in draft; no commercial action',
-    humanApprovalRequired: true,
-    isEstimate: true,
+    humanApprovalRequired: true as const,
+    isEstimate: true as const,
   };
+
+  // Runtime validation — throws if contract is violated
+  return ExecuteAgentResponseSchema.parse(raw);
+}
+
+/**
+ * Explicit gate: expenditure and print-ready export are blocked
+ * unless an external human approval record exists (checked by caller).
+ */
+export function canExecuteExpenditure(humanApproved: boolean): boolean {
+  return false; // Always blocked in scaffolding; requires separate approval record
+}
+
+export function canExportPrintReady(humanApproved: boolean, isPrintReady: boolean): boolean {
+  return false; // Always blocked until human approval workflow is fully implemented and verified
 }

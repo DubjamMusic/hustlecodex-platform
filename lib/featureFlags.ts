@@ -49,6 +49,12 @@ export const FEATURES = {
   // Experimental
   WEB3_INTEGRATION_ENABLED: 'web3_integration_enabled',
   REAL_TIME_FEATURES_ENABLED: 'real_time_features_enabled',
+
+  // DUSTCO / Brandforge Ω — Commercial Product Lab (all default false)
+  DUSTCO_LAB_ENABLED: 'dustco_lab_enabled',
+  DUSTCO_COSTING_ENABLED: 'dustco_costing_enabled',
+  DUSTCO_COLLECTIBLES_ENABLED: 'dustco_collectibles_enabled',
+  DUSTCO_CONTENT_STUDIO_ENABLED: 'dustco_content_studio_enabled',
 } as const;
 
 /**

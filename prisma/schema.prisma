@@ -48,6 +48,7 @@ model User {
   decisions         Decision[]
   memoryFragments   MemoryFragment[]
   telemetryEvents   TelemetryEvent[]
+  productConcepts   ProductConcept[]
 
   @@index([email])
   @@index([sessionId])
@@ -235,4 +236,119 @@ model FeatureFlag {
   userOverrides Json @default("{}")
 
   @@map("feature_flags")
+}
+
+// ============================================================================
+// DUSTCO / BRANDFORGE Ω — ADDITIVE COMMERCIAL PRODUCT LAB MODELS
+// ============================================================================
+// Additive only. Existing recovery, decision, and memory models untouched.
+// All monetary fields use Decimal. Novelty merchandise is the default classification.
+// Human approval and audit fields are required before any commercial action.
+
+enum ProductClassification {
+  NOVELTY_MERCHANDISE
+  LAWFUL_HEMP
+  CBD_REQUIRES_AUTH
+  REGULATED_MEDICINAL
+}
+
+model ProductConcept {
+  id              String                 @id @default(cuid())
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  userId          String
+  user            User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  title           String
+  classification  ProductClassification  @default(NOVELTY_MERCHANDISE)
+  status          String                 @default("draft")
+  brandDirection  String?
+  skuSeed         String?
+
+  humanApproved   Boolean                @default(false)
+  approvedAt      DateTime?
+  approvedBy      String?
+
+  packagingSpecs  PackagingSpec[]
+  costingScenarios CostingScenario[]
+  complianceRecord ComplianceRecord?
+  auditLogs       DustcoAuditLog[]
+
+  @@index([userId, createdAt])
+  @@index([classification])
+  @@map("product_concepts")
+}
+
+model PackagingSpec {
+  id            String   @id @default(cuid())
+  createdAt     DateTime @default(now())
+  conceptId     String
+  concept       ProductConcept @relation(fields: [conceptId], references: [id], onDelete: Cascade)
+
+  isPrintReady  Boolean  @default(false)
+  dimensions    String?
+  frontAsset    String?
+  backAsset     String?
+  sideAsset     String?
+
+  @@index([conceptId])
+  @@map("packaging_specs")
+}
+
+model CostingScenario {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  conceptId       String
+  concept         ProductConcept @relation(fields: [conceptId], references: [id], onDelete: Cascade)
+
+  manufacturing   Decimal? @db.Decimal(12, 2)
+  packaging       Decimal? @db.Decimal(12, 2)
+  printing        Decimal? @db.Decimal(12, 2)
+  shipping        Decimal? @db.Decimal(12, 2)
+  platformFees    Decimal? @db.Decimal(12, 2)
+  marketing       Decimal? @db.Decimal(12, 2)
+  retailPrice     Decimal? @db.Decimal(12, 2)
+
+  isEstimate      Boolean  @default(true)
+  notes           String?
+
+  @@index([conceptId])
+  @@map("costing_scenarios")
+}
+
+model ComplianceRecord {
+  id                    String                 @id @default(cuid())
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+  conceptId             String                 @unique
+  concept               ProductConcept         @relation(fields: [conceptId], references: [id], onDelete: Cascade)
+
+  classification        ProductClassification
+  ingredientVerified    Boolean                @default(false)
+  supplierDocsPresent   Boolean                @default(false)
+  labellingReviewed     Boolean                @default(false)
+  claimsReviewed        Boolean                @default(false)
+  ageGateApplied        Boolean                @default(false)
+  safetyAssessed        Boolean                @default(false)
+  regulatoryApprovalId  String?
+  humanVerified         Boolean                @default(false)
+  verifiedAt            DateTime?
+  verifiedBy            String?
+
+  @@map("compliance_records")
+}
+
+model DustcoAuditLog {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+  conceptId   String?
+  concept     ProductConcept? @relation(fields: [conceptId], references: [id], onDelete: SetNull)
+  actorId     String?
+  action      String
+  details     Json?
+  success     Boolean  @default(true)
+
+  @@index([conceptId, createdAt])
+  @@map("dustco_audit_logs")
 }
